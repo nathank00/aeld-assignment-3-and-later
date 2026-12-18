@@ -1,4 +1,14 @@
 #include "systemcalls.h"
+#include <errno.h>
+#include <sys/types.h>
+#include <unistd.h>
+#include <syslog.h>
+#include <string.h>
+#include <stdlib.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <fcntl.h>
+#include <stdlib.h>
 
 /**
  * @param cmd the command to execute with system()
@@ -16,8 +26,27 @@ bool do_system(const char *cmd)
  *   and return a boolean true if the system() call completed with success
  *   or false() if it returned a failure
 */
+    openlog(NULL, 0, LOG_USER);
+    
+    int retval = system(cmd);
 
-    return true;
+    if (retval == -1) {
+      syslog(LOG_ERR, "system() command failed: %s\n", strerror(errno));
+      return false;
+    }
+    else {
+      bool normal_exit = WIFEXITED(retval);
+      if (normal_exit) {
+        int status_code = WEXITSTATUS(retval);
+        if (status_code == 0) {
+          return true;
+        }
+        else { syslog(LOG_ERR, "Nonzero exit status: %d\n", status_code); }
+      }
+      else { syslog(LOG_ERR, "Non-normal child exit"); }
+    }
+
+    return false;
 }
 
 /**
@@ -48,7 +77,8 @@ bool do_exec(int count, ...)
     // this line is to avoid a compile warning before your implementation is complete
     // and may be removed
     command[count] = command[count];
-
+    
+    va_end(args);
 /*
  * TODO:
  *   Execute a system command by calling fork, execv(),
@@ -58,10 +88,36 @@ bool do_exec(int count, ...)
  *   as second argument to the execv() command.
  *
 */
+    openlog(NULL, 0, LOG_USER);
 
-    va_end(args);
-
-    return true;
+    fflush(stdout);
+    pid_t retval = fork();
+    if (retval == -1) {              // error 
+      syslog(LOG_ERR, "Fork failed: %s\n", strerror(errno));
+      return false;      
+    } 
+    else if (retval == 0) {         // this is the child
+      execv(command[0], command);
+      syslog(LOG_ERR, "Child failed: %s", strerror(errno));    // only ever runs if execv fails
+      exit(1);
+    }
+    else if (retval > 0) {           // this is the parent
+      pid_t child_pid = retval;
+      int status;
+      int waitret = waitpid(child_pid, &status, 0);
+      if (waitret == -1) {
+        syslog(LOG_ERR, "Waiting failed: %s\n", strerror(errno));
+        return false;
+      }
+      bool normal_exit = WIFEXITED(status);
+      if (normal_exit) {
+        int status_code = WEXITSTATUS(status);
+        if (status_code == 0) {
+          return true;
+        }
+      }
+    }
+    return false;
 }
 
 /**
@@ -83,7 +139,8 @@ bool do_exec_redirect(const char *outputfile, int count, ...)
     // this line is to avoid a compile warning before your implementation is complete
     // and may be removed
     command[count] = command[count];
-
+    
+    va_end(args);
 
 /*
  * TODO
@@ -92,8 +149,50 @@ bool do_exec_redirect(const char *outputfile, int count, ...)
  *   The rest of the behaviour is same as do_exec()
  *
 */
+    
+    openlog(NULL, 0, LOG_USER);
+    
+    fflush(stdout);
+    pid_t retval = fork();
+    if (retval == -1) {              // error 
+      syslog(LOG_ERR, "Fork failed: %s\n", strerror(errno));
+      return false;      
+    } 
+    else if (retval == 0) {         // this is the child
+      int fd = open(outputfile, O_CREAT|O_TRUNC|O_WRONLY, 0644);
+      if (fd == -1) {
+        syslog(LOG_ERR, "Failed to open file: %s", strerror(errno));
+      }
+      else {
+        int retval = dup2(fd, 1);
+        if (retval == -1){
+          syslog(LOG_ERR, "dup2 assignment failed: %s", strerror(errno));
+        }
+        else{
+          close(fd);
+          execv(command[0], command);
+          syslog(LOG_ERR, "Child failed: %s", strerror(errno));    // only ever runs if execv fails
+          exit(1);
+        }
+      }
+      exit(1);
+    }
+    else if (retval > 0) {           // this is the parent
+      pid_t child_pid = retval;
+      int status;
+      int waitret = waitpid(child_pid, &status, 0);
+      if (waitret == -1) {
+        syslog(LOG_ERR, "Waiting failed: %s\n", strerror(errno));
+        return false;
+      }
+      bool normal_exit = WIFEXITED(status);
+      if (normal_exit) {
+        int status_code = WEXITSTATUS(status);
+        if (status_code == 0) {
+          return true;
+        }
+      }
+    }
 
-    va_end(args);
-
-    return true;
+    return false;
 }
