@@ -1,8 +1,13 @@
+CC = $(CROSS_COMPILE)gcc
+
+all: writer
+
+
 writer: writer.c
-	$(CROSS_COMPILE)gcc writer.c -o writer
+	$(CC) writer.c -o writer
 
 clean:
 	rm -f writer *.o
 
 
-.PHONY: clean
+.PHONY: all clean
